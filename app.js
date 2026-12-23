@@ -207,7 +207,7 @@ async function nwsTaf() {
   const first = (list['@graph'] || [])[0];
   if (!first) throw new Error('no TAF listed');
   const prod = await get(first['@id']);
-  return {text: String(prod.productText || '').replace(/^[\s\S]*?(TAF)/, '$1').trim(), time: new Date(prod.issuanceTime)};
+  return {text: String(prod.productText || '').replace(/^[\s\S]*?(TAF\s+(AMD\s+|COR\s+)?K)/, '$1').trim(), time: new Date(prod.issuanceTime)};
 }
 async function loadAwc() {
   const [m, t] = await Promise.allSettled([nwsMetars(), nwsTaf()]);
