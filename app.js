@@ -1,8 +1,6 @@
 {
 const LAT = 41.5341, LON = -93.6631, STN = 'KDSM', TZ = 'America/Chicago';
 const NWS = 'https://api.weather.gov';
-const AWC = 'https://aviationweather.gov/api/data';
-const FAA = 'https://nasstatus.faa.gov/api/airport-status-information';
 const RADAR = 'https://radar.weather.gov/ridge/standard/KDMX_loop.gif';
 const EVERY = 60000;
 
@@ -30,6 +28,10 @@ const windTxt = (dir, kt, mph) => (dir == null ? '' : dir + ' ') + r0(mph) + ' m
 const compass = deg => deg == null ? 'Var' : ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(deg / 22.5) % 16];
 
 async function get(url, type) {
+  try { return await get1(url, type); }
+  catch (e) { await new Promise(r => setTimeout(r, 2000)); return await get1(url, type); }
+}
+async function get1(url, type) {
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), 20000);
   try {
@@ -73,6 +75,7 @@ async function loadAlerts() {
   try {
     const j = await get(NWS + '/alerts/active?point=' + LAT + ',' + LON);
     const f = (j.features || []).map(x => x.properties);
+    S.alertsAt = new Date();
     if (!f.length) {
       box.innerHTML = '<div class="okalert"><div class="alert">No active NWS watches, warnings or advisories for the airport. Checked ' + esc(fmtT(new Date())) + '.</div></div>';
       return;
@@ -86,6 +89,11 @@ async function loadAlerts() {
         '<p class="src" style="color:#fff">Issued ' + esc(fmtT(new Date(a.sent)) + ' ' + tzAbbr(new Date(a.sent))) + '</p></div>';
     }).join('');
   } catch (e) {
+    if (S.alertsAt) {
+      const n = box.querySelector('.stale') || box.appendChild(Object.assign(document.createElement('div'), {className: 'alert stale'}));
+      n.textContent = 'Couldn\'t refresh warnings just now. Showing what the NWS had at ' + fmtT(S.alertsAt) + '. Trying again within a minute.';
+      return;
+    }
     box.innerHTML = '<div class="alert">' + failMsg('NWS warnings', e) + '<p><a style="color:#fff" href="https://www.weather.gov/dmx/" target="_blank" rel="noopener">Check the NWS Des Moines page</a></p></div>';
   }
 }
@@ -119,7 +127,7 @@ async function loadObs() {
     $('nowgrid').innerHTML = cells.map(c => '<div><b>' + esc(c[0]) + '</b><span>' + esc(c[1]) + '</span></div>').join('');
     $('obsSrc').textContent = 'NWS airport observation. ' + stamp('Observed', t) + '.';
   } catch (e) {
-    S.obs = null;
+    if (S.obs) { $('obsSrc').textContent = 'NWS airport observation. ' + stamp('Observed', S.obs.time) + '. Couldn\'t refresh just now; trying again within a minute.'; return; }
     $('obsSrc').innerHTML = failMsg('the airport observation', e);
   }
 }
@@ -154,8 +162,7 @@ async function loadForecast() {
     ];
     $('totals').innerHTML = tiles.map(t => '<div class="tile' + (t[3] ? ' hot' : '') + '"><b>' + esc(t[0]) + '</b><span>' + esc(t[1]) + '</span>' + (t[2] ? '<small>' + esc(t[2]) + '</small>' : '') + '</div>').join('');
     $('gridSrc').textContent = 'NWS Des Moines forecast grid for the airport. ' + stamp('Forecast updated', G.upd) + '.';
-  } else {
-    S.grid = null;
+  } else if (!S.grid) {
     $('gridSrc').innerHTML = failMsg('the NWS snow, ice and wind forecast', g.reason);
   }
   if (h.status === 'fulfilled') {
@@ -176,8 +183,7 @@ async function loadForecast() {
     }).join('');
     $('hourly').tBodies[0].innerHTML = rows;
     $('hourSrc').textContent = 'NWS hourly forecast. ' + stamp('Updated', new Date(h.value.properties.updateTime || h.value.properties.generatedAt)) + '.';
-  } else {
-    S.hourly = null;
+  } else if (!S.hourly) {
     $('hourSrc').innerHTML = failMsg('the NWS hourly forecast', h.reason);
   }
 }
@@ -204,61 +210,30 @@ async function nwsTaf() {
   return {text: String(prod.productText || '').replace(/^[\s\S]*?(TAF)/, '$1').trim(), time: new Date(prod.issuanceTime)};
 }
 async function loadAwc() {
-  const [m, t] = await Promise.allSettled([get(AWC + '/metar?ids=' + STN + '&format=json&hours=3', 'application/json'), get(AWC + '/taf?ids=' + STN + '&format=json', 'application/json')]);
+  const [m, t] = await Promise.allSettled([nwsMetars(), nwsTaf()]);
   const srcs = [];
-  let mets = null, mSrc = '';
   if (m.status === 'fulfilled' && m.value.length) {
-    mets = m.value.slice().sort((a, b) => (b.obsTime || 0) - (a.obsTime || 0)).map(x => ({raw: x.rawOb, time: x.obsTime ? new Date(x.obsTime * 1000) : new Date(x.reportTime)}));
-    mSrc = 'Aviation Weather Center';
-  } else {
-    try { mets = await nwsMetars(); mSrc = 'National Weather Service'; } catch (e) { mets = null; }
-  }
-  if (mets && mets.length) {
-    S.metar = Object.assign(parseMetar(mets[0].raw), {time: mets[0].time, raw: mets[0].raw, src: mSrc});
-    $('metar').innerHTML = '<b>Latest METARs, newest first (from the ' + esc(mSrc) + ')</b><code>' + mets.slice(0, 3).map(x => esc(x.raw)).join('\n') + '</code>';
+    const mets = m.value;
+    S.metar = Object.assign(parseMetar(mets[0].raw), {time: mets[0].time, raw: mets[0].raw});
+    $('metar').innerHTML = '<b>Latest METARs, newest first</b><code>' + mets.slice(0, 3).map(x => esc(x.raw)).join('\n') + '</code>';
     srcs.push(stamp('METAR observed', mets[0].time));
-  } else {
-    S.metar = null;
-    $('metar').innerHTML = '<b>METAR</b>' + failMsg('the METAR', 'no source answered');
+  } else if (!S.metar) {
+    $('metar').innerHTML = '<b>METAR</b>' + failMsg('the METAR', m.reason || 'none found');
   }
-  let taf = null, tSrc = '';
-  if (t.status === 'fulfilled' && t.value.length) {
-    taf = {text: String(t.value[0].rawTAF || ''), time: t.value[0].issueTime ? new Date(t.value[0].issueTime) : null}; tSrc = 'Aviation Weather Center';
-  } else {
-    try { taf = await nwsTaf(); tSrc = 'National Weather Service'; } catch (e) { taf = null; }
-  }
-  if (taf && taf.text) {
-    const txt = taf.text.replace(/\s+/g, ' ').replace(/\s+(FM\d{6}|TEMPO|BECMG|PROB\d{2})/g, '\n  $1').replace(/=\s*$/, '');
-    $('taf').innerHTML = '<b>TAF, the airport forecast for pilots (from the ' + esc(tSrc) + ')</b><code>' + esc(txt) + '</code>';
-    if (taf.time && !isNaN(taf.time)) srcs.push(stamp('TAF issued', taf.time));
-  } else {
+  if (t.status === 'fulfilled' && t.value.text) {
+    const txt = t.value.text.replace(/\s+/g, ' ').replace(/\s+(FM\d{6}|TEMPO|BECMG|PROB\d{2})/g, '\n  $1').replace(/=\s*$/, '');
+    $('taf').innerHTML = '<b>TAF, the airport forecast for pilots</b><code>' + esc(txt) + '</code>';
+    if (!isNaN(t.value.time)) srcs.push(stamp('TAF issued', t.value.time));
+    S.tafOk = true;
+  } else if (!S.tafOk) {
     $('taf').innerHTML = '<b>TAF</b><p>The TAF didn\'t load just now.</p><a href="https://aviationweather.gov/data/metar/?id=KDSM&hours=6&decoded=yes&taf=yes" target="_blank" rel="noopener">Open KDSM on the Aviation Weather Center</a>';
   }
-  $('awcSrc').textContent = srcs.length ? srcs.join('. ') + '.' : '';
+  if (srcs.length) $('awcSrc').textContent = 'National Weather Service copies of the airport METAR and TAF. ' + srcs.join('. ') + '.';
 }
 
 // ---------- FAA ----------
-async function loadFaa() {
-  const box = $('faa');
-  try {
-    const xml = await get(FAA, 'text');
-    const doc = new DOMParser().parseFromString(xml, 'application/xml');
-    const upd = (doc.querySelector('Update_Time') || {}).textContent || '';
-    const hits = [...doc.getElementsByTagName('ARPT')].filter(a => a.textContent.trim().toUpperCase() === 'DSM').map(a => a.parentElement);
-    if (!hits.length) {
-      box.innerHTML = '<div class="faa"><b>No FAA delays, ground stops or closures listed for DSM.</b></div>';
-    } else {
-      box.innerHTML = hits.map(el => {
-        const type = (el.closest('Delay_type') && el.closest('Delay_type').querySelector('Name') || {}).textContent || el.tagName.replace(/_/g, ' ');
-        const parts = [...el.querySelectorAll('*')].filter(c => !c.children.length && c.tagName !== 'ARPT' && c.textContent.trim()).map(c => esc(c.tagName.replace(/_/g, ' ')) + ': ' + esc(c.textContent.trim()));
-        return '<div class="faa bad"><b>' + esc(type) + '</b><br>' + parts.join('<br>') + '</div>';
-      }).join('');
-    }
-    $('faaSrc').textContent = 'FAA National Airspace System status.' + (upd ? ' FAA update time: ' + upd + '.' : '') + ' Checked ' + fmtT(new Date()) + ' ' + tzAbbr(new Date()) + '.';
-  } catch (e) {
-    box.innerHTML = '<div class="faa"><p>The FAA doesn\'t let other websites load its live status feed, so it can\'t show inside this page. Check delays, ground stops and closures for DSM on the FAA\'s own page.</p><a href="https://nasstatus.faa.gov/" target="_blank" rel="noopener">Open FAA airport status</a></div>';
-    $('faaSrc').textContent = '';
-  }
+function loadFaa() {
+  $('faa').innerHTML = '<div class="faa"><p>The FAA doesn\'t let other websites load its live status feed, so it can\'t show inside this page. Check delays, ground stops and closures for DSM on the FAA\'s own page.</p><a href="https://nasstatus.faa.gov/" target="_blank" rel="noopener">Open FAA airport status</a></div>';
 }
 
 // ---------- cross-check ----------
@@ -295,7 +270,7 @@ async function run() {
   if (busy) return; busy = true;
   $('refresh').disabled = true;
   loadRadar();
-  await Promise.allSettled([loadAlerts(), loadObs(), loadForecast(), loadFaa()]);
+  await (loadFaa(), Promise.allSettled([loadAlerts(), loadObs(), loadForecast()]));
   await loadAwc();
   crossCheck();
   const n = new Date();
