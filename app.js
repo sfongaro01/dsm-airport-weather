@@ -82,7 +82,7 @@ async function loadAlerts() {
       return '<div class="alert"><h3>' + esc(a.event) + '</h3>' +
         '<p>' + esc(a.headline || '') + '</p>' +
         (ends ? '<p><b>In effect until:</b> ' + esc(fmtDay(new Date(ends)) + ', ' + fmtT(new Date(ends)) + ' ' + tzAbbr(new Date(ends))) + '</p>' : '') +
-        '<details><summary>Full text from NWS ' + esc(a.senderName || '') + '</summary><pre>' + esc(a.description || '') + (a.instruction ? '\n\n' + esc(a.instruction) : '') + '</pre></details>' +
+        '<details><summary>Full text from ' + esc(a.senderName || 'the NWS') + '</summary><pre>' + esc(a.description || '') + (a.instruction ? '\n\n' + esc(a.instruction) : '') + '</pre></details>' +
         '<p class="src" style="color:#fff">Issued ' + esc(fmtT(new Date(a.sent)) + ' ' + tzAbbr(new Date(a.sent))) + '</p></div>';
     }).join('');
   } catch (e) {
@@ -192,28 +192,49 @@ function parseMetar(raw) {
   if (vs[2]) vis = vs[2].split(' ').reduce((a, x) => a + (x.includes('/') ? (+x.split('/')[0] / +x.split('/')[1]) : +x), 0);
   return {dir: w[1] === 'VRB' ? null : num(w[1]), kt: num(w[2]), gk: num(w[3]), f: cToF(c(tp[1])), vis};
 }
+async function nwsMetars() {
+  const j = await get(NWS + '/stations/' + STN + '/observations?limit=12');
+  return (j.features || []).map(f => f.properties).filter(p => p.rawMessage).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)).map(p => ({raw: p.rawMessage, time: new Date(p.timestamp)}));
+}
+async function nwsTaf() {
+  const list = await get(NWS + '/products/types/TAF/locations/DSM');
+  const first = (list['@graph'] || [])[0];
+  if (!first) throw new Error('no TAF listed');
+  const prod = await get(first['@id']);
+  return {text: String(prod.productText || '').replace(/^[\s\S]*?(TAF)/, '$1').trim(), time: new Date(prod.issuanceTime)};
+}
 async function loadAwc() {
   const [m, t] = await Promise.allSettled([get(AWC + '/metar?ids=' + STN + '&format=json&hours=3', 'application/json'), get(AWC + '/taf?ids=' + STN + '&format=json', 'application/json')]);
-  let srcs = [];
+  const srcs = [];
+  let mets = null, mSrc = '';
   if (m.status === 'fulfilled' && m.value.length) {
-    const list = m.value.slice().sort((a, b) => (b.obsTime || 0) - (a.obsTime || 0));
-    const top = list[0], tm = top.obsTime ? new Date(top.obsTime * 1000) : new Date(top.reportTime);
-    S.metar = Object.assign(parseMetar(top.rawOb || ''), {time: tm, raw: top.rawOb});
-    $('metar').innerHTML = '<b>Latest METARs (newest first)</b><code>' + list.map(x => esc(x.rawOb)).join('\n') + '</code>';
-    srcs.push(stamp('METAR observed', tm));
+    mets = m.value.slice().sort((a, b) => (b.obsTime || 0) - (a.obsTime || 0)).map(x => ({raw: x.rawOb, time: x.obsTime ? new Date(x.obsTime * 1000) : new Date(x.reportTime)}));
+    mSrc = 'Aviation Weather Center';
+  } else {
+    try { mets = await nwsMetars(); mSrc = 'National Weather Service'; } catch (e) { mets = null; }
+  }
+  if (mets && mets.length) {
+    S.metar = Object.assign(parseMetar(mets[0].raw), {time: mets[0].time, raw: mets[0].raw, src: mSrc});
+    $('metar').innerHTML = '<b>Latest METARs, newest first (from the ' + esc(mSrc) + ')</b><code>' + mets.slice(0, 3).map(x => esc(x.raw)).join('\n') + '</code>';
+    srcs.push(stamp('METAR observed', mets[0].time));
   } else {
     S.metar = null;
-    $('metar').innerHTML = '<b>METAR</b>' + failMsg('METARs from the Aviation Weather Center', m.reason || 'no reports') + (S.obs && S.obs.raw ? '<b>Latest METAR from NWS instead</b><code>' + esc(S.obs.raw) + '</code>' : '');
+    $('metar').innerHTML = '<b>METAR</b>' + failMsg('the METAR', 'no source answered');
   }
+  let taf = null, tSrc = '';
   if (t.status === 'fulfilled' && t.value.length) {
-    const x = t.value[0], it = x.issueTime ? new Date(x.issueTime) : null;
-    const txt = String(x.rawTAF || '').replace(/\s+(FM\d{6}|TEMPO|BECMG|PROB\d{2})/g, '\n  $1');
-    $('taf').innerHTML = '<b>TAF (airport forecast for pilots)</b><code>' + esc(txt) + '</code>';
-    if (it && !isNaN(it)) srcs.push(stamp('TAF issued', it));
+    taf = {text: String(t.value[0].rawTAF || ''), time: t.value[0].issueTime ? new Date(t.value[0].issueTime) : null}; tSrc = 'Aviation Weather Center';
   } else {
-    $('taf').innerHTML = '<b>TAF</b>' + failMsg('the TAF', t.reason || 'no forecast') + '<a href="https://aviationweather.gov/data/metar/?id=KDSM&hours=6&decoded=yes&taf=yes" target="_blank" rel="noopener">Open KDSM on the Aviation Weather Center</a>';
+    try { taf = await nwsTaf(); tSrc = 'National Weather Service'; } catch (e) { taf = null; }
   }
-  $('awcSrc').textContent = srcs.length ? 'NOAA Aviation Weather Center. ' + srcs.join('. ') + '.' : '';
+  if (taf && taf.text) {
+    const txt = taf.text.replace(/\s+/g, ' ').replace(/\s+(FM\d{6}|TEMPO|BECMG|PROB\d{2})/g, '\n  $1').replace(/=\s*$/, '');
+    $('taf').innerHTML = '<b>TAF, the airport forecast for pilots (from the ' + esc(tSrc) + ')</b><code>' + esc(txt) + '</code>';
+    if (taf.time && !isNaN(taf.time)) srcs.push(stamp('TAF issued', taf.time));
+  } else {
+    $('taf').innerHTML = '<b>TAF</b><p>The TAF didn\'t load just now.</p><a href="https://aviationweather.gov/data/metar/?id=KDSM&hours=6&decoded=yes&taf=yes" target="_blank" rel="noopener">Open KDSM on the Aviation Weather Center</a>';
+  }
+  $('awcSrc').textContent = srcs.length ? srcs.join('. ') + '.' : '';
 }
 
 // ---------- FAA ----------
@@ -235,7 +256,7 @@ async function loadFaa() {
     }
     $('faaSrc').textContent = 'FAA National Airspace System status.' + (upd ? ' FAA update time: ' + upd + '.' : '') + ' Checked ' + fmtT(new Date()) + ' ' + tzAbbr(new Date()) + '.';
   } catch (e) {
-    box.innerHTML = '<div class="faa">' + failMsg('the FAA airport status feed', e) + '<a href="https://nasstatus.faa.gov/" target="_blank" rel="noopener">Open FAA airport status</a></div>';
+    box.innerHTML = '<div class="faa"><p>The FAA doesn\'t let other websites load its live status feed, so it can\'t show inside this page. Check delays, ground stops and closures for DSM on the FAA\'s own page.</p><a href="https://nasstatus.faa.gov/" target="_blank" rel="noopener">Open FAA airport status</a></div>';
     $('faaSrc').textContent = '';
   }
 }
@@ -246,12 +267,12 @@ function crossCheck() {
   const add = (cls, txt) => out.push('<li class="' + cls + '">' + esc(txt) + '</li>');
   if (o && m) {
     const dt = Math.round(Math.abs(o.time - m.time) / 60000);
-    if (dt <= 2) add('ok', 'Same airport report: NWS and the Aviation Weather Center both show the ' + fmtT(m.time) + ' observation.');
-    else add('diff', 'Different report times: NWS shows ' + fmtT(o.time) + ', the Aviation Weather Center shows ' + fmtT(m.time) + '. The newer one is ' + (m.time > o.time ? 'the Aviation Weather Center' : 'NWS') + '.');
-    if (o.f != null && m.f != null) Math.abs(o.f - m.f) >= 2 ? add('diff', 'Temperature differs: NWS ' + r0(o.f) + '°F, METAR ' + r0(m.f) + '°F.') : add('ok', 'Temperature agrees: ' + r0(m.f) + '°F.');
-    if (o.kt != null && m.kt != null) Math.abs(o.kt - m.kt) >= 5 ? add('diff', 'Wind differs: NWS ' + r0(o.kt) + ' kt, METAR ' + m.kt + ' kt.') : add('ok', 'Wind agrees: about ' + m.kt + ' kt' + (m.gk ? ', gusting ' + m.gk + ' kt' : '') + '.');
-    if ((o.gk != null) !== (m.gk != null)) add('diff', 'Gusts: ' + (m.gk != null ? 'METAR reports gusts to ' + m.gk + ' kt, NWS shows none.' : 'NWS shows gusts to ' + r0(o.gk) + ' kt, METAR shows none.'));
-    if (o.vis != null && m.vis != null && Math.abs(Math.min(o.vis, 10) - Math.min(m.vis, 10)) >= 1) add('diff', 'Visibility differs: NWS ' + o.vis.toFixed(1) + ' mi, METAR ' + m.vis + ' mi.');
+    if (dt <= 2) add('ok', 'Same airport report: the latest observation and the latest METAR' + (m.src ? ' (' + m.src + ')' : '') + ' are both the ' + fmtT(m.time) + ' observation.');
+    else add('diff', 'Different report times: the latest observation is from ' + fmtT(o.time) + ' and the latest METAR from ' + fmtT(m.time) + '. Between hourly METARs the airport sensor also sends shorter readings, so the newer one is ' + (m.time > o.time ? 'the METAR' : 'the observation at the top of this page') + '.');
+    if (o.f != null && m.f != null) Math.abs(o.f - m.f) >= 2 ? add('diff', 'Temperature differs: observation ' + r0(o.f) + '°F, METAR ' + r0(m.f) + '°F.') : add('ok', 'Temperature agrees: ' + r0(m.f) + '°F.');
+    if (o.kt != null && m.kt != null) Math.abs(o.kt - m.kt) >= 5 ? add('diff', 'Wind differs: observation ' + r0(o.kt) + ' kt, METAR ' + m.kt + ' kt.') : add('ok', 'Wind agrees: about ' + m.kt + ' kt' + (m.gk ? ', gusting ' + m.gk + ' kt' : '') + '.');
+    if ((o.gk != null) !== (m.gk != null)) add('diff', 'Gusts: ' + (m.gk != null ? 'METAR reports gusts to ' + m.gk + ' kt, the latest observation shows none.' : 'the observation shows gusts to ' + r0(o.gk) + ' kt, METAR shows none.'));
+    if (o.vis != null && m.vis != null && Math.abs(Math.min(o.vis, 10) - Math.min(m.vis, 10)) >= 1) add('diff', 'Visibility differs: observation ' + o.vis.toFixed(1) + ' mi, METAR ' + m.vis + ' mi.');
   } else {
     add('na', 'Can\'t compare the two observation feeds right now, because one of them didn\'t load.');
   }
