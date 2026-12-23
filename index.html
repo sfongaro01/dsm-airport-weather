@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSM airport weather</title>
+<meta name="description" content="Live weather for Des Moines International Airport (KDSM): airport observation, NWS warnings, 48-hour snow, ice and wind, radar, aviation METAR and TAF, and FAA airport status.">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <img src="logo.png" alt="Choice Aviation Services" class="logo" width="64" height="64">
+    <div class="ttl">
+      <h1>DSM airport weather</h1>
+      <p>Des Moines International (KDSM) &middot; live from NOAA's National Weather Service, the Aviation Weather Center and the FAA</p>
+    </div>
+    <div class="chk">
+      <span id="checked">Loading&hellip;</span>
+      <button id="refresh" type="button">Refresh now</button>
+    </div>
+  </div>
+</header>
+
+<section id="alerts" class="alerts" aria-live="polite"></section>
+
+<main class="wrap">
+  <section class="now">
+    <div class="nowmain">
+      <h2>Right now at the airport</h2>
+      <div class="big"><span id="temp">--</span><small id="desc"></small></div>
+      <div id="nowgrid" class="kv"></div>
+      <p class="src" id="obsSrc"></p>
+    </div>
+    <figure class="radar">
+      <img id="radar" alt="NWS Des Moines (KDMX) radar loop" width="600" height="550">
+      <figcaption>Radar loop from the NWS Des Moines radar (KDMX), refreshed every minute. The airport is just southwest of the center. <a href="https://radar.weather.gov/station/kdmx/standard" target="_blank" rel="noopener">Open full radar</a></figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>Storm totals ahead (NWS forecast for the airport)</h2>
+    <div id="totals" class="tiles"></div>
+    <p class="src" id="gridSrc"></p>
+  </section>
+
+  <section>
+    <h2>Hour by hour, next 48 hours</h2>
+    <p class="note">Times are Des Moines local time. Snow and ice per hour are the NWS forecast amount for that block, spread evenly across its hours.</p>
+    <div class="scroll"><table id="hourly"><thead><tr><th>Time</th><th>Weather</th><th>Temp</th><th>Wind chill</th><th>Wind</th><th>Gust</th><th>Precip</th><th>Snow</th><th>Ice</th></tr></thead><tbody></tbody></table></div>
+    <p class="src" id="hourSrc"></p>
+  </section>
+
+  <section class="two">
+    <div>
+      <h2>Aviation weather (METAR and TAF)</h2>
+      <div id="metar" class="raw"></div>
+      <div id="taf" class="raw"></div>
+      <p class="src" id="awcSrc"></p>
+    </div>
+    <div>
+      <h2>FAA airport status</h2>
+      <div id="faa"></div>
+      <p class="src" id="faaSrc"></p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Cross-check between sources</h2>
+    <p class="note">The National Weather Service and the Aviation Weather Center are both part of NOAA, and both read the airport's own weather station (ASOS). A difference here usually means one feed hasn't caught up yet, so trust the newer time stamp.</p>
+    <ul id="xcheck" class="xc"></ul>
+  </section>
+
+  <section>
+    <h2>How fresh is each source?</h2>
+    <ul class="fresh">
+      <li><b>Airport observation:</b> once an hour near :54, plus extra special reports when conditions change fast.</li>
+      <li><b>NWS warnings:</b> the moment the Des Moines office issues or updates one.</li>
+      <li><b>NWS forecast:</b> usually every few hours, sooner during a storm.</li>
+      <li><b>Radar:</b> a new scan every 4 to 10 minutes.</li>
+      <li><b>TAF:</b> every 6 hours, with amendments as needed.</li>
+      <li><b>FAA status:</b> updated by the FAA as delays or ground stops change.</li>
+    </ul>
+    <p class="note">This page checks every source again every 60 seconds while it's open, so it always shows the newest reading each one has published.</p>
+  </section>
+
+  <section>
+    <h2>Official pages</h2>
+    <ul class="links">
+      <li><a href="https://forecast.weather.gov/MapClick.php?lat=41.534&lon=-93.663" target="_blank" rel="noopener">NWS forecast for the airport</a></li>
+      <li><a href="https://www.weather.gov/dmx/" target="_blank" rel="noopener">NWS Des Moines office</a></li>
+      <li><a href="https://radar.weather.gov/station/kdmx/standard" target="_blank" rel="noopener">KDMX radar</a></li>
+      <li><a href="https://aviationweather.gov/data/metar/?id=KDSM&hours=6&decoded=yes&taf=yes" target="_blank" rel="noopener">Aviation Weather Center: KDSM</a></li>
+      <li><a href="https://nasstatus.faa.gov/" target="_blank" rel="noopener">FAA National Airspace System status</a></li>
+    </ul>
+  </section>
+</main>
+
+<footer class="wrap foot">Data: NOAA National Weather Service, NOAA Aviation Weather Center, FAA. Not an official source for flight dispatch decisions.</footer>
+<script src="app.js"></script>
+</body>
+</html>
